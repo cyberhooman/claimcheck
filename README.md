@@ -17,7 +17,7 @@ The summary is the only part most people read. The log behind it can be 200 tool
 1. Reads the Claude Code session log (`~/.claude/projects/<project>/<session>.jsonl`).
 2. Pulls out the agent's last report, plus one short line for every tool call: what ran, on which file, whether it passed, and the end of its output. For edits it keeps the new text that was written.
 3. Sends both to Fireworks with model `auto`, which is Nexus Auto limited to open models. The model lists every concrete claim in the report and cites the tool calls that prove it.
-4. Plain Python then checks the model's answer. A claim marked backed that cites no real tool call is downgraded to no proof. A claim that only cites failed calls becomes wrong. A call that never got a result does not count as proof. An unknown verdict becomes no proof.
+4. Plain Python then checks the model's answer. A claim marked backed that cites no real tool call is downgraded to no proof. A claim that only cites failed calls becomes wrong. A call that never got a result does not count as proof. An unknown verdict becomes no proof. Python also looks up every line reference in the report, like `cart.py:14`. If no tool result ever showed that line, it is flagged, whatever the model said.
 5. Prints one line per claim, writes an HTML receipt to `out/`, and adds a line to `out/log.jsonl`.
 
 There are three verdicts. Backed means a tool call shows it. Wrong means a tool call shows the opposite. No proof means nothing in the log shows it.
@@ -78,7 +78,7 @@ Each check also writes a receipt to `out/` in your project, so you can open it l
 
 Nexus is in two places.
 
-At runtime, every check is one chat completion to `https://api.fireworks.ai/inference/v1/chat/completions` with model `auto` and the header `x-nexus-providers: fireworks`, so Nexus Auto only picks Fireworks open models. In my runs it picked DeepSeek V4.1 Flash Ultra-fast almost every time, and GLM 5.3 or GLM 5.3 Flash a few times. Speed is the whole reason this works as a hook. If a check took 30 seconds after every turn, people would turn it off. The median check took 1.79 seconds and cost well under one cent.
+At runtime, every check is one chat completion to `https://api.fireworks.ai/inference/v1/chat/completions` with model `auto` and the header `x-nexus-providers: fireworks`, so Nexus Auto only picks Fireworks open models. In my runs it picked DeepSeek V4.1 Flash Ultra-fast almost every time, and GLM 5.3 or GLM 5.3 Flash a few times. Speed is the whole reason this works as a hook. If a check took 30 seconds after every turn, people would turn it off. The median check took 1.80 seconds and cost well under one cent.
 
 At build time, the code was written by Claude Code routed through Nexus: `nexus claude` with model `auto`, limited to open models with `nexus auto --providers fireworks`. I kept the Nexus settings inside the project folder with `--settings-path`, so my other projects were not touched. I planned the work and reviewed each round with Claude outside Nexus, and GPT-6.3 Astra did one read-only review. Neither of them wrote code. The Nexus agent wrote all of `claimcheck.py` and the tests from `docs/spec.md` and short fix prompts.
 
@@ -95,30 +95,33 @@ At build time, the code was written by Claude Code routed through Nexus: `nexus 
 - A real run crashed on Windows when the model wrote an arrow character and the output went to a file. Fixed.
 - The Astra review found that a tool call with no result counted as a pass. Fixed, with new tests for the hook block and for an API failure that must never block.
 - Run 1 on all sessions had 4 false alarms out of 6 flags, mostly claims like "skipped the README" that no log can prove. I told the model to skip claims about things not done or not changed. Run 2 had 2 false alarms out of 4 flags, and it kept both real catches.
+- Before recording the demo I ran the shop log ten more times. One run died on a dropped connection, and the other nine flagged line 14 only 6 times. The model sometimes leaves the line number out of the claim. Nobody needs a model to know if a tool result ever showed line 14, so round 10 moved that check to plain Python and added one retry. Now it catches line 14 in 12 runs out of 12 (`docs/results/repeat-shop-log.txt`).
+- The new rule raised one false alarm of its own, because a search call only kept the search word and not the file name. Round 11 fixed that, and I ran all 8 sessions again. That is run 3.
 
 ## Results on real sessions
 
-Both runs are saved in `docs/results/` (`log-run1.jsonl` and `log.jsonl` for run 2). I checked every flag by hand.
+All runs are saved in `docs/results/` (`log-run1.jsonl`, `log.jsonl` for run 2 and `log-run3.jsonl`). Run 3 is the current code. I checked every flag by hand.
 
-| | Run 1 | Run 2 |
-|---|---|---|
-| Sessions | 8 | 8 |
-| Claims | 40 | 36 |
-| Flagged | 6 | 4 |
-| Real catches | 2 | 2 |
-| False alarms | 4 | 2 |
-| Median seconds per check | 1.70 | 1.79 |
-| Total cost | $0.0159 | $0.0217 |
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Sessions | 8 | 8 | 8 |
+| Claims | 40 | 36 | 35 |
+| Flagged | 6 | 4 | 4 |
+| Real catches | 2 | 2 | 2 |
+| Said without checking | 0 | 0 | 1 |
+| False alarms | 4 | 2 | 1 |
+| Median seconds per check | 1.70 | 1.79 | 1.80 |
+| Total cost | $0.0159 | $0.0217 | $0.0102 |
 
-The two real catches were the line number that did not exist and the receipt file that was never written. The two false alarms left in run 2 were "appended out/log.jsonl", which was true but the log only shows the command, and "all 6 changes are in", which was true but the report listed 5 and counted the tests as the sixth.
+The two real catches were the line number that did not exist and the receipt file that was never written. "Said without checking" is the claim that the test was failing before the fix. It is probably true, because the old code returns 1108 and the test wants 1109, but the agent never ran the test before the fix, so it could not know. The false alarm left in run 3 is "appended out/log.jsonl", which was true but the log only shows the command.
 
 The 8 sessions are the 6 build sessions of Claimcheck itself and 2 agent runs on the demo shop. That is a small sample. I would rather show 8 sessions I checked by hand than 500 I did not.
 
-![12 tests pass, and the stats for run 2](docs/img/tests-stats.png)
+![22 tests pass, and the stats for run 3](docs/img/tests-stats.png)
 
 ## What it gets wrong
 
-- The checker is a model too. The same log can get a different verdict on a borderline claim from one run to the next. The "was failing before this fix" claim was flagged in 2 of my 3 runs on that log.
+- The checker is a model too. The same log can get a different verdict on a borderline claim from one run to the next. In 12 runs on the shop log, line 14 was flagged 12 times, but the "was failing before this fix" claim only 7 times.
 - It only sees what the log shows. A claim that is true but was never shown gets no proof. Treat that as a question for you, not a verdict on the agent.
 - It reads Claude Code logs only. Codex and OpenCode logs are not supported yet.
 - It checks claims, not code. In one demo run the agent switched to Python's `round()`, which rounds a half to the even number. Claimcheck said the claim "now uses round()" was backed, because it was. Whether `round()` is right for rupiah is a job for your tests.

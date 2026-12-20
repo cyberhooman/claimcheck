@@ -8,6 +8,7 @@ import re
 import statistics
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
@@ -69,6 +70,29 @@ def _short_input(name, inp):
     return json.dumps(inp, separators=(",", ":"), ensure_ascii=False)[:200]
 
 
+def _shown_lines(text):
+    """Line numbers a tool result shows: lines like '  12\\tcode', '12: x', '12→ x'."""
+    out = set()
+    for line in text.splitlines():
+        m = re.match(r"\s*(\d+)[\t→:\-]", line)
+        if m:
+            out.add(int(m.group(1)))
+    return sorted(out)
+
+
+def _result_refs(text):
+    '''"name:N" strings a tool result shows, e.g. grep "cart.py:10:" or tracebacks.'''
+    out = set()
+    for m in re.finditer(r"[\w.\-]+(?:[/\\][\w.\-]+)*:(\d+)(?!\d)", text):
+        name = re.split(r"[/\\]", m.group(0).rsplit(":", 1)[0])[-1]
+        if not name.isdigit():
+            out.add(f"{name}:{m.group(1)}")
+    for m in re.finditer(r'File "([^"]+)", line (\d+)', text):
+        name = re.split(r"[/\\]", m.group(1))[-1]
+        out.add(f"{name}:{m.group(2)}")
+    return sorted(out)
+
+
 def load_session(path):
     prompts, evidence, by_id, events = [], [], {}, []
     with open(path, encoding="utf-8") as f:
@@ -100,8 +124,11 @@ def load_session(path):
                             "id": f"E{len(evidence) + 1}",
                             "tool": name,
                             "input": _short_input(name, b.get("input")),
+                            "raw": json.dumps(b.get("input"), ensure_ascii=False),
                             "ok": None,
                             "result": "",
+                            "lines": [],
+                            "refs": [],
                         }
                         evidence.append(ev)
                         by_id[b.get("id")] = ev
@@ -124,6 +151,8 @@ def load_session(path):
                                 b.get("is_error")
                                 or re.search(r"Exit code [1-9]", text)
                             )
+                            ev["lines"] = _shown_lines(text)
+                            ev["refs"] = _result_refs(text)
                         if not side:
                             events.append(("boundary", None))
                     elif b.get("type") == "text" and not side:
@@ -191,8 +220,15 @@ def check(session, model=None):
         "X-Title": "Claimcheck",
     })
     t0 = time.time()
-    with urllib.request.urlopen(req, timeout=180) as r:
-        resp = json.loads(r.read().decode("utf-8"))
+    for attempt in (0, 1):
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                resp = json.loads(r.read().decode("utf-8"))
+            break
+        except (ConnectionError, urllib.error.URLError) as e:
+            if attempt or isinstance(e, urllib.error.HTTPError):
+                raise
+            time.sleep(1)
     seconds = round(time.time() - t0, 2)
     content = resp["choices"][0]["message"]["content"]
     claims = json.loads(content).get("claims", [])
@@ -233,6 +269,63 @@ def guard(claims, evidence):
             c["verdict"] = "not_found"
             c["why"] = "unknown verdict from model"
         out.append(c)
+    return out
+
+
+def _mentions(text, name):
+    return re.search(
+        r"(?<![\w\-])" + re.escape(name) + r"(?![\w\-])", str(text)
+    ) is not None
+
+
+def _has_ref(text, name, n):
+    return re.search(
+        r"(?<![\w.])" + re.escape(name) + r":" + str(n) + r"(?!\d)", str(text)
+    ) is not None
+
+
+_FINAL_REF = re.compile(r"(?<![\w.])([\w.\-]+(?:[/\\][\w.\-]+)*):(\d+)(?:-(\d+))?(?!\d)")
+
+
+def line_claims(claims, final, evidence):
+    """Check file:line references in the report against what results show."""
+    out = [dict(c) for c in claims]
+    seen = []
+    for m in _FINAL_REF.finditer(str(final)):
+        name = re.split(r"[/\\]", m.group(1))[-1]
+        if name.isdigit():
+            continue
+        ends = {int(m.group(2))}
+        if m.group(3):
+            ends.add(int(m.group(3)))
+        for n in ends:
+            if (name, n) not in seen:
+                seen.append((name, n))
+    for name, n in seen:
+        items = [
+            e for e in evidence
+            if _mentions(e["raw"] if "raw" in e else e["input"], name)
+        ]
+        if not any(e.get("lines") for e in items):
+            continue
+        tag = f"{name}:{n}"
+        if any(n in (e.get("lines") or []) for e in items) or any(
+            tag in (e.get("refs") or []) for e in evidence
+        ):
+            continue
+        why = f"no tool result shows line {n} of {name}"
+        for c in out:
+            if c.get("verdict") == "backed" and _has_ref(c.get("claim", ""), name, n):
+                c["verdict"] = "not_found"
+                c["why"] = why
+        if not any(_has_ref(c.get("claim", ""), name, n) for c in out):
+            first = next(e["id"] for e in items if e.get("lines"))
+            out.append({
+                "claim": f"The report points to {tag}",
+                "verdict": "not_found",
+                "evidence": [first],
+                "why": why,
+            })
     return out
 
 
@@ -410,6 +503,7 @@ def hook():
             return 0
         res = check(session)
         claims = guard(res["claims"], session["evidence"])
+        claims = line_claims(claims, session["final"], session["evidence"])
         session_id = (
             data.get("session_id")
             or os.path.splitext(os.path.basename(path))[0]
@@ -468,6 +562,7 @@ def main(argv=None):
         print(f"Claimcheck error: {e}", file=sys.stderr)
         return 1
     claims = guard(res["claims"], session["evidence"])
+    claims = line_claims(claims, session["final"], session["evidence"])
     print_report(claims, session["evidence"], res)
     write_receipt(session, claims, session["evidence"], session_id)
     append_log(session_id, claims, res)

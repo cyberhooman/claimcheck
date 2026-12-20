@@ -1,1 +1,1 @@
-8 sessions checked, 36 claims, 11% not backed, median 1.79 s, total cost $0.0217
+8 sessions checked, 35 claims, 11% not backed, median 1.80 s, total cost $0.0102
