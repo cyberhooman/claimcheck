@@ -1,0 +1,22 @@
+Claude Code
+Connection: on
+Provider: Fireworks
+Auth: X-Fireworks-Api-Key header in settings.json
+Model: auto
+
+Registered models:
+  auto
+  deepseek-flash-latest
+  deepseek-v4p1-flash-1214
+  deepseek-v4p1-flash-1214-ultrafast
+  ember-1
+  glm-5p3-flash-ultrafast
+  glm-fast-latest
+  glm-flash-latest
+  glm-latest
+  kimi-fast-latest
+  kimi-k3p1-pro-ultrafast
+  kimi-latest
+  minimax-latest
+  minimax-m4
+  muse-spark-open

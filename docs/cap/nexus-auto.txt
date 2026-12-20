@@ -1,0 +1,23 @@
+Nexus Auto
+
+  Providers:      fireworks
+
+  Local keys (this machine):
+  Anthropic key:  not set
+  OpenAI key:     not set
+
+  Provider Keys (your Fireworks account):
+    Anthropic: Not connected
+    OpenAI:    Not connected
+    Manage keys: https://app.fireworks.ai/settings/provider-keys
+
+  Auto will route only to the providers above.
+
+  Tips:
+  - Name the providers explicitly with nexus auto --providers fireworks,vertex
+  - Your account's model restrictions always apply first
+  - To reset, use nexus auto --reset
+
+  One more step: this takes effect only once you run your
+  harness command again, for each harness you use:
+    nexus claude

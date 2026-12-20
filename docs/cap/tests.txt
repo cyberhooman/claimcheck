@@ -1,12 +1,17 @@
 test_edit_evidence_includes_new_string (test_claimcheck.TestClaimcheck.test_edit_evidence_includes_new_string) ... ok
 test_get_key_custom_headers (test_claimcheck.TestClaimcheck.test_get_key_custom_headers) ... ok
 test_guard (test_claimcheck.TestClaimcheck.test_guard) ... ok
+test_guard_backed_on_unresolved_call (test_claimcheck.TestClaimcheck.test_guard_backed_on_unresolved_call) ... ok
 test_guard_normalizes_ids (test_claimcheck.TestClaimcheck.test_guard_normalizes_ids) ... ok
+test_guard_unknown_verdict (test_claimcheck.TestClaimcheck.test_guard_unknown_verdict) ... ok
+test_hook_blocks_on_not_found_claim (test_claimcheck.TestClaimcheck.test_hook_blocks_on_not_found_claim) ... ok
+test_hook_never_blocks_on_api_failure (test_claimcheck.TestClaimcheck.test_hook_never_blocks_on_api_failure) ... ok
 test_hook_stop_active_quiet (test_claimcheck.TestClaimcheck.test_hook_stop_active_quiet) ... ok
 test_load_fixture (test_claimcheck.TestClaimcheck.test_load_fixture) ... ok
 test_stats_counts_latest_row_per_session (test_claimcheck.TestClaimcheck.test_stats_counts_latest_row_per_session) ... ok
+test_unresolved_tool_use_is_not_pass (test_claimcheck.TestClaimcheck.test_unresolved_tool_use_is_not_pass) ... ok
 
 ----------------------------------------------------------------------
-Ran 7 tests in 0.829s
+Ran 12 tests in 0.764s
 
 OK
