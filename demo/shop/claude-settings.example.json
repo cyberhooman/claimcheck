@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python /path/to/claimcheck.py --hook",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}
