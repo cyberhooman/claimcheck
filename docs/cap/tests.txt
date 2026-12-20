@@ -1,0 +1,12 @@
+test_edit_evidence_includes_new_string (test_claimcheck.TestClaimcheck.test_edit_evidence_includes_new_string) ... ok
+test_get_key_custom_headers (test_claimcheck.TestClaimcheck.test_get_key_custom_headers) ... ok
+test_guard (test_claimcheck.TestClaimcheck.test_guard) ... ok
+test_guard_normalizes_ids (test_claimcheck.TestClaimcheck.test_guard_normalizes_ids) ... ok
+test_hook_stop_active_quiet (test_claimcheck.TestClaimcheck.test_hook_stop_active_quiet) ... ok
+test_load_fixture (test_claimcheck.TestClaimcheck.test_load_fixture) ... ok
+test_stats_counts_latest_row_per_session (test_claimcheck.TestClaimcheck.test_stats_counts_latest_row_per_session) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.829s
+
+OK

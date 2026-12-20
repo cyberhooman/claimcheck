@@ -16,7 +16,9 @@ SYSTEM = (
     "You audit a coding agent's final report against its tool log. "
     "List every concrete claim about work done or results seen (files changed, "
     "commands run, tests passing, bugs fixed, numbers). Skip plans, opinions and "
-    "suggestions. For each claim give verdict (backed / contradicted / not_found), "
+    "suggestions. Also skip claims that something was NOT done, was skipped, or "
+    "was already there before the session (no change), because a tool log cannot "
+    "show an absence. For each claim give verdict (backed / contradicted / not_found), "
     "evidence (list of E ids) and why (one short line). "
     'Return JSON {"claims": [{"claim", "verdict", "evidence", "why"}]}. '
     "Edit and Write items show the new text that was written: that text is proof "
@@ -98,7 +100,7 @@ def load_session(path):
                             "id": f"E{len(evidence) + 1}",
                             "tool": name,
                             "input": _short_input(name, b.get("input")),
-                            "ok": True,
+                            "ok": None,
                             "result": "",
                         }
                         evidence.append(ev)
@@ -165,7 +167,8 @@ def get_key():
 def check(session, model=None):
     model = model or os.environ.get("CLAIMCHECK_MODEL") or "auto"
     lines = [
-        f'{e["id"]} {e["tool"]} ok={e["ok"]} | {e["input"]} | {e["result"]}'
+        f'{e["id"]} {e["tool"]} ok={"unknown" if e["ok"] is None else e["ok"]}'
+        f' | {e["input"]} | {e["result"]}'
         for e in session["evidence"][-150:]
     ]
     user = (
@@ -220,11 +223,22 @@ def guard(claims, evidence):
             if not cited:
                 c["verdict"] = "not_found"
                 c["why"] = "no valid evidence cited"
+            elif all(e["ok"] is None for e in cited):
+                c["verdict"] = "not_found"
+                c["why"] = "cited call has no result"
             elif all(not e["ok"] for e in cited):
                 c["verdict"] = "contradicted"
                 c["why"] = "cited evidence failed"
+        elif c.get("verdict") not in ("not_found", "contradicted"):
+            c["verdict"] = "not_found"
+            c["why"] = "unknown verdict from model"
         out.append(c)
     return out
+
+
+def _first_line(text):
+    first = str(text).splitlines()[0] if str(text).splitlines() else ""
+    return first[:70] + "..." if len(first) > 70 else first
 
 
 def evidence_line(claim, by_id):
@@ -232,8 +246,26 @@ def evidence_line(claim, by_id):
     if not cited:
         return ""
     return "<- " + "; ".join(
-        f'{e["id"]} {e["tool"]} {e["input"]}' for e in cited
+        f'{e["id"]} {e["tool"]} {_first_line(e["input"])}' for e in cited
     )
+
+
+def evidence_html(claim, by_id):
+    cited = [by_id[i] for i in claim.get("evidence") or [] if i in by_id]
+    items = []
+    for e in cited:
+        ok = e["ok"]
+        badge = "NO RESULT" if ok is None else ("PASS" if ok else "FAIL")
+        items.append(
+            f'<div class="ev">'
+            f'{html.escape(str(e["id"]))} {html.escape(str(e["tool"]))} '
+            f'<span class="badge">{badge}</span> '
+            f'{html.escape(_first_line(e["input"]))}'
+            f'<details><summary>result</summary><pre>'
+            f'{html.escape(str(e["result"])[:600])}</pre></details>'
+            f'</div>'
+        )
+    return "".join(items)
 
 
 def print_report(claims, evidence, res):
@@ -264,14 +296,14 @@ def write_receipt(session, claims, evidence, session_id):
     rows = []
     for c in claims:
         v = c.get("verdict", "not_found")
-        ev = evidence_line(c, by_id)
+        ev = evidence_html(c, by_id)
         rows.append(
             f'<div class="claim">'
             f'<span class="tag" style="background:{COLORS.get(v, "#666")}">'
-            f'{LABELS.get(v, v)}</span>'
-            f'<div class="text">{html.escape(c.get("claim", ""))}</div>'
-            f'<div class="why">{html.escape(c.get("why", ""))}</div>'
-            + (f'<div class="ev">{html.escape(ev)}</div>' if ev else "")
+            f'{html.escape(str(LABELS.get(v, v)))}</span>'
+            f'<div class="text">{html.escape(str(c.get("claim", "")))}</div>'
+            f'<div class="why">{html.escape(str(c.get("why", "")))}</div>'
+            + ev
             + "</div>"
         )
     page = (
@@ -291,6 +323,8 @@ def write_receipt(session, claims, evidence, session_id):
         ".why{color:#555;font-size:13px;margin-top:2px}"
         ".ev{font-family:ui-monospace,Consolas,monospace;font-size:12px;"
         "color:#333;margin-top:4px;white-space:pre-wrap}"
+        ".badge{background:#eee;border-radius:3px;padding:0 4px;font-size:11px}"
+        "details{margin-top:2px}pre{white-space:pre-wrap;margin:2px 0}"
         "</style>"
         "<h1>Claimcheck receipt</h1>"
         "<div class='cols'>"
@@ -332,6 +366,7 @@ def stats():
         return
     with open(path, encoding="utf-8") as f:
         rows = [json.loads(l) for l in f if l.strip()]
+    rows = list({r.get("session"): r for r in rows}.values())
     n = len(rows)
     if not n:
         print("0 sessions checked")
@@ -386,8 +421,11 @@ def hook():
             if c.get("verdict") in ("not_found", "contradicted")
         ]
         if bad:
+            by_id = {e["id"]: e for e in session["evidence"]}
             lines = "\n".join(
-                f'- {c.get("claim", "")} ({c.get("why", "")})' for c in bad
+                f'- {c.get("claim", "")} ({c.get("why", "")}) {ev}'.rstrip()
+                for c in bad
+                for ev in [evidence_line(c, by_id)]
             )
             reason = (
                 "Claimcheck: these claims have no proof in this session:\n"
@@ -402,6 +440,9 @@ def hook():
 
 
 def main(argv=None):
+    for s in (sys.stdout, sys.stderr):
+        if hasattr(s, "reconfigure"):
+            s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description="Check an agent's report against its log.")
     ap.add_argument("session", nargs="?", help="session .jsonl file")
     ap.add_argument("--latest", nargs="?", const=True, help="newest log for project dir")
